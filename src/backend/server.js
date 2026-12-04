@@ -6,17 +6,29 @@ import http from "http";
 import { Server as IOServer } from "socket.io";
 import cors from "cors";
 import path from "path";
-import admin from "./src/backend/config/firebaseAdmin.js"; // firebase admin
-import guardShiftRoutes from "./src/backend/routes/guard.js";
-import assistanceRoutes from "./src/backend/routes/assistanceRoutes.js";
-import adminRoutes from "./src/backend/routes/adminRequests.js";
+import { fileURLToPath } from "url";
+
+import connectDB from "./config/db.js";
+import admin from "./config/firebaseAdmin.js";
+import guardShiftRoutes from "./routes/guard.js";
+import assistanceRoutes from "./routes/assistanceRoutes.js";
+import adminRoutes from "./routes/adminRequests.js";
 import passwordRoutes from "./routes/passwordRoutes.js";
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
 
 const app = express();
 const server = http.createServer(app);
+
+const frontendOrigin =
+  process.env.FRONTEND_URL ||
+  process.env.VITE_FRONTEND_URL ||
+  "http://localhost:5173";
+
 const io = new IOServer(server, {
   cors: {
-    origin: process.env.VITE_FRONTEND_URL || "http://localhost:5173",
+    origin: frontendOrigin,
     credentials: true,
   },
 });
@@ -24,7 +36,7 @@ const io = new IOServer(server, {
 app.use(express.json());
 app.use(
   cors({
-    origin: process.env.VITE_FRONTEND_URL || "http://localhost:5173",
+    origin: frontendOrigin,
     credentials: true,
   }),
 );
@@ -39,14 +51,30 @@ app.use("/api/assistance", assistanceRoutes);
 app.use("/api/admin", adminRoutes);
 app.use("/api/guardShift", guardShiftRoutes);
 
-// Catch-all simple health check
-app.get("/health", (req, res) =>
-  res.json({ ok: true, time: new Date().toISOString() })
-);
+// Health check (includes DB readiness when available)
+app.get("/health", (req, res) => {
+  const mongoStates = ["disconnected", "connected", "connecting", "disconnecting"];
+  // mongoose connection state is set after connectDB runs
+  let db = "unknown";
+  try {
+    // lazy import avoided; routes may use mongoose globally after connect
+    const mongoose = await_import_mongoose_state();
+    db = mongoStates[mongoose] ?? "unknown";
+  } catch {
+    db = "unknown";
+  }
+  res.json({ ok: true, time: new Date().toISOString(), db });
+});
+
+function await_import_mongoose_state() {
+  // read cached mongoose default connection if module already loaded by models
+  // eslint-disable-next-line no-undef
+  return globalThis.__syrenMongoState ?? 0;
+}
 
 // 404 fallback for /api
 app.use("/api", (req, res) =>
-  res.status(404).json({ message: "API route not found" })
+  res.status(404).json({ message: "API route not found" }),
 );
 
 // socket auth middleware
@@ -54,6 +82,9 @@ io.use(async (socket, next) => {
   try {
     const token = socket.handshake?.auth?.token;
     if (!token) {
+      return next();
+    }
+    if (!admin?.apps?.length && !admin?.auth) {
       return next();
     }
     const decoded = await admin.auth().verifyIdToken(token);
@@ -70,7 +101,7 @@ io.on("connection", (socket) => {
     "Socket connected:",
     socket.id,
     "uid:",
-    socket.user?.uid || "anon"
+    socket.user?.uid || "anon",
   );
 
   socket.on("joinSite", ({ siteId }) => {
@@ -91,6 +122,35 @@ io.on("connection", (socket) => {
 });
 
 const PORT = process.env.PORT || 5000;
-server.listen(PORT, () =>
-  console.log(`Server running on http://localhost:${PORT}`)
-);
+
+async function start() {
+  if (process.env.MONGO_URI) {
+    try {
+      await connectDB();
+      const mongoose = (await import("mongoose")).default;
+      globalThis.__syrenMongoState = mongoose.connection.readyState;
+      mongoose.connection.on("change", () => {
+        globalThis.__syrenMongoState = mongoose.connection.readyState;
+      });
+      mongoose.connection.on("connected", () => {
+        globalThis.__syrenMongoState = 1;
+      });
+      mongoose.connection.on("disconnected", () => {
+        globalThis.__syrenMongoState = 0;
+      });
+    } catch (err) {
+      console.error("MongoDB connection error:", err.message);
+      process.exit(1);
+    }
+  } else {
+    console.warn(
+      "MONGO_URI not set — starting without MongoDB. Set MONGO_URI in .env for persistence.",
+    );
+  }
+
+  server.listen(PORT, () =>
+    console.log(`Server running on http://localhost:${PORT}`),
+  );
+}
+
+start();

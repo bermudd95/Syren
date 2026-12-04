@@ -1,11 +1,133 @@
-# Syren Full Stack App
+# Syren
 
-Syren is a real-time AI-powered security plaatform for small retailers. It features:
+Real-time security dispatch for small retail and site operations.
 
-- Frontedn Dashboard (React + Tailwind)
-- Backend API (Node.js + Express)
-- MongoDB integration for alert/event logging
-- AI analyzer written in Python for behavior detection
-- n8n Webhook inteegration for automation and response
+Syren connects **clients** (site dashboard), **guards** (check-in / field view), and **admins** (assistance queue) over a React frontend, Express API, Firebase Authentication, MongoDB, and Socket.IO.
 
-This is the complete MVP build of Syren.
+This repository is an **MVP in progress**: core UI routes and API surfaces exist; several production concerns (strict route guards, AI analysis, automation webhooks) are not shipped yet.
+
+## What works today
+
+| Area | Status |
+| --- | --- |
+| Client dashboard shell | Status, camera stills preview, incident log UI, map card |
+| Auth pages | Login, register, forgot/reset password, role select, guard login |
+| Guard flows | Dashboard, check-in / check-out pages, map card |
+| Admin | Assistance request list and detail views |
+| API | Password reset email flow, assistance routes, admin routes, guard shift routes |
+| Realtime | Socket.IO server with optional Firebase token on handshake; site rooms |
+| Data | Mongoose models for users and guard check-ins; Mongo connects when `MONGO_URI` is set |
+
+## Not in this repo (roadmap)
+
+- Python behavior / AI analyzer
+- n8n (or other) automation webhooks as a first-class integration
+- Hardened global auth gates on every protected route
+- Production deployment config (beyond local dev)
+
+Do not describe those as shipped features until they land in code.
+
+## Stack
+
+| Layer | Technology |
+| --- | --- |
+| Frontend | React 19, Vite, Tailwind CSS v4, React Router, Leaflet |
+| Backend | Node.js, Express 5, Socket.IO |
+| Auth | Firebase Auth (client) + Firebase Admin (server) |
+| Database | MongoDB via Mongoose |
+| Email | Nodemailer (password reset / notifications) |
+
+## Quick start
+
+### Prerequisites
+
+- Node.js 20+
+- MongoDB (local or Atlas)
+- Firebase project (Auth enabled)
+
+### Setup
+
+```bash
+git clone https://github.com/bermudd95/Syren.git
+cd Syren
+npm install
+cp .env.example .env
+# Edit .env with Firebase, MongoDB, and SMTP values
+```
+
+### Run
+
+```bash
+# API (default http://localhost:5000)
+npm run server
+
+# Frontend (default http://localhost:5173) — second terminal
+npm run dev
+```
+
+Health check: `GET http://localhost:5000/health`
+
+### Admin claim (optional)
+
+```bash
+npm run set-admin -- <firebase-uid>
+```
+
+Requires Firebase Admin credentials in `.env`. User must refresh their ID token after the claim is set.
+
+## Project layout
+
+```text
+Syren/
+├── firebase.js                 # Client Firebase Auth init
+├── src/
+│   ├── App.jsx                 # Client dashboard shell
+│   ├── main.jsx                # Routes
+│   ├── components/             # UI cards, nav, map, video preview
+│   ├── pages/                  # Auth, guard, admin, assistance
+│   └── backend/
+│       ├── server.js           # Express + Socket.IO entry
+│       ├── config/             # Mongo + Firebase Admin
+│       ├── routes/
+│       ├── models/
+│       ├── middleware/
+│       ├── utilities/          # email, socket helpers
+│       └── scripts/            # setAdminClaim
+└── public/
+```
+
+## Environment
+
+See [`.env.example`](.env.example). Never commit `.env` or service account JSON.
+
+- **Frontend:** `VITE_FIREBASE_*`, `VITE_FRONTEND_URL`
+- **Backend:** `PORT`, `FRONTEND_URL`, `MONGO_URI`, `FIREBASE_PROJECT_ID`, `FIREBASE_CLIENT_EMAIL`, `FIREBASE_PRIVATE_KEY`, SMTP vars
+
+Server code accepts either `FIREBASE_*` or legacy `VITE_FIREBASE_*` names for Admin credentials; prefer `FIREBASE_*` for secrets.
+
+## API surface (high level)
+
+| Prefix | Purpose |
+| --- | --- |
+| `GET /health` | Liveness (+ DB state when Mongo is connected) |
+| `/api/password` | Password reset email |
+| `/api/assistance` | Client assistance requests |
+| `/api/admin` | Admin request management |
+| `/api/guardShift` | Guard check-in / shift endpoints |
+
+Exact handlers live under `src/backend/routes/`.
+
+## Development notes
+
+- Camera tiles use static lab images under `src/assets/cameraViews/` (not live streams).
+- `MobileDashboard` is still a stub component.
+- Large Unsplash assets increase clone size; consider Git LFS or CDN later.
+- CORS and Socket.IO origins follow `FRONTEND_URL` / `VITE_FRONTEND_URL`.
+
+## Author
+
+**Danny Bermudez** — [GitHub](https://github.com/bermudd95)
+
+## License
+
+Private / unlicensed unless a `LICENSE` file is added. Treat as portfolio source unless stated otherwise.
