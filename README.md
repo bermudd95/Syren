@@ -4,26 +4,54 @@ Real-time security dispatch for small retail and site operations.
 
 Syren connects **clients** (site dashboard), **guards** (check-in / field view), and **admins** (assistance queue) over a React frontend, Express API, Firebase Authentication, MongoDB, and Socket.IO.
 
-This repository is an **MVP in progress**: core UI routes and API surfaces exist; several production concerns (strict route guards, AI analysis, automation webhooks) are not shipped yet.
+This repository is an **MVP in progress**: core UI, API surfaces, and frontend route protection exist; AI analysis and automation webhooks are not shipped yet.
 
 ## What works today
 
 | Area | Status |
 | --- | --- |
 | Client dashboard shell | Status, camera stills preview, incident log UI, map card |
-| Auth pages | Login, register, forgot/reset password, role select, guard login |
+| Auth pages | Login (client/admin/guard), register, forgot/reset password, role select |
+| Route protection | `AuthProvider` + `ProtectedRoute` / `GuestRoute`; role-aware redirects |
 | Guard flows | Dashboard, check-in / check-out pages, map card |
-| Admin | Assistance request list and detail views |
+| Admin | Assistance request list and detail views (API also requires admin claim) |
 | API | Password reset email flow, assistance routes, admin routes, guard shift routes |
 | Realtime | Socket.IO server with optional Firebase token on handshake; site rooms |
 | Data | Mongoose models for users and guard check-ins; Mongo connects when `MONGO_URI` is set |
+
+## Roles & access
+
+Frontend roles are derived from Firebase **custom claims**:
+
+| Claim | Effect |
+| --- | --- |
+| `admin: true` or `role: "admin"` | Admin home `/admin/requests`; may open guard routes |
+| `role: "guard"` | Guard home `/guard/dashboard` |
+| none / `role: "client"` | Client home `/` (default for new sign-ups) |
+
+Set an admin claim:
+
+```bash
+npm run set-admin -- <firebase-uid>
+```
+
+For guards, set a custom claim such as `{ "role": "guard" }` in the Firebase console or via Admin SDK. Users must refresh their ID token (sign out/in or `getIdToken(true)`) after claims change.
+
+Protected UI areas:
+
+- **Client:** `/`, `/request-assistance` (client or admin)
+- **Guard:** `/guard/*` (guard or admin)
+- **Admin:** `/admin/*` (admin only)
+- **Any signed-in user:** `/settings`
+
+Unauthenticated visits redirect to the matching login form. Wrong-role visits redirect to that user’s home.
 
 ## Not in this repo (roadmap)
 
 - Python behavior / AI analyzer
 - n8n (or other) automation webhooks as a first-class integration
-- Hardened global auth gates on every protected route
 - Production deployment config (beyond local dev)
+- Automated claim assignment on register (still manual / admin script)
 
 Do not describe those as shipped features until they land in code.
 
@@ -65,15 +93,9 @@ npm run server
 npm run dev
 ```
 
+Open `/roleSelect` to choose client, guard, or admin login.
+
 Health check: `GET http://localhost:5000/health`
-
-### Admin claim (optional)
-
-```bash
-npm run set-admin -- <firebase-uid>
-```
-
-Requires Firebase Admin credentials in `.env`. User must refresh their ID token after the claim is set.
 
 ## Project layout
 
@@ -82,7 +104,8 @@ Syren/
 ├── firebase.js                 # Client Firebase Auth init
 ├── src/
 │   ├── App.jsx                 # Client dashboard shell
-│   ├── main.jsx                # Routes
+│   ├── main.jsx                # Routes + AuthProvider
+│   ├── auth/                   # AuthContext, ProtectedRoute, roles
 │   ├── components/             # UI cards, nav, map, video preview
 │   ├── pages/                  # Auth, guard, admin, assistance
 │   └── backend/
@@ -112,8 +135,8 @@ Server code accepts either `FIREBASE_*` or legacy `VITE_FIREBASE_*` names for Ad
 | `GET /health` | Liveness (+ DB state when Mongo is connected) |
 | `/api/password` | Password reset email |
 | `/api/assistance` | Client assistance requests |
-| `/api/admin` | Admin request management |
-| `/api/guardShift` | Guard check-in / shift endpoints |
+| `/api/admin` | Admin request management (`verifyFirebaseToken` + `requireAdmin`) |
+| `/api/guardShift` | Guard check-in / shift endpoints (auth on mutating routes) |
 
 Exact handlers live under `src/backend/routes/`.
 
