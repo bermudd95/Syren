@@ -6,7 +6,7 @@ import http from "http";
 import { Server as IOServer } from "socket.io";
 import cors from "cors";
 import path from "path";
-import { fileURLToPath } from "url";
+import mongoose from "mongoose";
 
 import connectDB from "./config/db.js";
 import admin from "./config/firebaseAdmin.js";
@@ -14,9 +14,6 @@ import guardShiftRoutes from "./routes/guard.js";
 import assistanceRoutes from "./routes/assistanceRoutes.js";
 import adminRoutes from "./routes/adminRequests.js";
 import passwordRoutes from "./routes/passwordRoutes.js";
-
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
 
 const app = express();
 const server = http.createServer(app);
@@ -51,26 +48,17 @@ app.use("/api/assistance", assistanceRoutes);
 app.use("/api/admin", adminRoutes);
 app.use("/api/guardShift", guardShiftRoutes);
 
-// Health check (includes DB readiness when available)
-app.get("/health", (req, res) => {
-  const mongoStates = ["disconnected", "connected", "connecting", "disconnecting"];
-  // mongoose connection state is set after connectDB runs
-  let db = "unknown";
-  try {
-    // lazy import avoided; routes may use mongoose globally after connect
-    const mongoose = await_import_mongoose_state();
-    db = mongoStates[mongoose] ?? "unknown";
-  } catch {
-    db = "unknown";
-  }
-  res.json({ ok: true, time: new Date().toISOString(), db });
-});
+const mongoStateLabel = ["disconnected", "connected", "connecting", "disconnecting"];
 
-function await_import_mongoose_state() {
-  // read cached mongoose default connection if module already loaded by models
-  // eslint-disable-next-line no-undef
-  return globalThis.__syrenMongoState ?? 0;
-}
+app.get("/health", (req, res) => {
+  res.json({
+    ok: true,
+    time: new Date().toISOString(),
+    db: process.env.MONGO_URI
+      ? mongoStateLabel[mongoose.connection.readyState] ?? "unknown"
+      : "not_configured",
+  });
+});
 
 // 404 fallback for /api
 app.use("/api", (req, res) =>
@@ -84,7 +72,7 @@ io.use(async (socket, next) => {
     if (!token) {
       return next();
     }
-    if (!admin?.apps?.length && !admin?.auth) {
+    if (!admin.apps?.length) {
       return next();
     }
     const decoded = await admin.auth().verifyIdToken(token);
@@ -127,17 +115,6 @@ async function start() {
   if (process.env.MONGO_URI) {
     try {
       await connectDB();
-      const mongoose = (await import("mongoose")).default;
-      globalThis.__syrenMongoState = mongoose.connection.readyState;
-      mongoose.connection.on("change", () => {
-        globalThis.__syrenMongoState = mongoose.connection.readyState;
-      });
-      mongoose.connection.on("connected", () => {
-        globalThis.__syrenMongoState = 1;
-      });
-      mongoose.connection.on("disconnected", () => {
-        globalThis.__syrenMongoState = 0;
-      });
     } catch (err) {
       console.error("MongoDB connection error:", err.message);
       process.exit(1);
